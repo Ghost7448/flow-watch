@@ -150,6 +150,8 @@
 
   // Save sessions, alerts and connection settings so refreshes do not erase history.
   var STORAGE_KEY = "flow-watch-dashboard-v1";
+  var storageError = false;
+  var lastPersistAt = 0;
   function saveDashboardState() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -164,8 +166,12 @@
         broker: el("broker").value,
         topic: el("topic").value
       }));
+      storageError = false;
+      lastPersistAt = Date.now();
     } catch (e) {
+      storageError = true;
       console.warn("Could not save dashboard history:", e);
+      el("connLine").textContent = "WARNING: This browser blocked local storage. Dashboard history cannot survive refresh in this browser mode.";
     }
   }
 
@@ -695,6 +701,8 @@
 
   setInterval(function () {
     el("clockText").textContent = hhmmss(Date.now());
+    // Periodic backup protects history even if the tab is refreshed between MQTT events.
+    if (Date.now() - lastPersistAt >= 5000) saveDashboardState();
     renderCards();
     updateLiveChart();
     var sig = state.sessions.map(function (s) { return s.id + ":" + s.samples.length; }).join("|");
@@ -704,6 +712,12 @@
       drawCompare();
     }
   }, 1000);
+
+  // Persist synchronously when the page is hidden, refreshed, or closed.
+  window.addEventListener("pagehide", saveDashboardState);
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") saveDashboardState();
+  });
 
   initCharts();
   applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
@@ -719,6 +733,9 @@
   }
   renderCards();
   saveDashboardState();
+  if (storageError) {
+    el("connLine").textContent = "WARNING: Browser storage is unavailable. Your sessions and alerts will be lost after refresh. Open this page in your regular browser and allow site data/storage.";
+  }
   if (state.autoConnect) connect();
 })();
 </script>
