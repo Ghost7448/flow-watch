@@ -662,6 +662,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}th{text-align:left;font
   }, 1000);
 
   initCharts();
+  applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
   renderAlerts();
   refreshSelects();
   drawCompare();
