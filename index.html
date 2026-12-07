@@ -510,9 +510,8 @@
   // ------------------------------------------------------------------ MQTT
   function setConnectedUI(on) {
     state.connected = on;
-    el("connectBtn").textContent = on ? "Disconnect" : "Connect";
+    el("connectBtn").textContent = on ? "Disconnect" : (state.client && state.autoConnect ? "Cancel reconnect" : "Connect");
     el("connectBtn").className = on ? "ghost" : "primary";
-    if (!on) state.client = null;
     renderCards();
     saveDashboardState();
   }
@@ -538,7 +537,7 @@
         clientId: "flow-dash-" + Math.random().toString(16).slice(2, 10),
         clean: true,
         connectTimeout: 6000,
-        reconnectPeriod: 0,
+        reconnectPeriod: 3000,
         keepalive: 30
       });
     } catch (err) {
@@ -549,6 +548,10 @@
     el("connLine").textContent = "Connecting to " + url + " ...";
 
     state.client = client;
+    client.on("reconnect", function () {
+      el("connLine").textContent = "Connection lost. Reconnecting to " + url + " ...";
+      renderCards();
+    });
     client.on("connect", function () {
       setConnectedUI(true);
       client.subscribe(topic, { qos: 0 });
@@ -566,7 +569,9 @@
     });
     client.on("close", function () {
       setConnectedUI(false);
-      el("connLine").textContent = "Connection closed. Press Connect to try again.";
+      el("connLine").textContent = state.autoConnect
+        ? "Connection interrupted. Automatically retrying every 3 seconds..."
+        : "Connection closed. Press Connect to try again.";
       renderCards();
     });
   }
@@ -574,8 +579,10 @@
   function disconnect() {
     state.autoConnect = false;
     saveDashboardState();
-    if (state.client) {
-      try { state.client.end(true); } catch (e) { /* already gone */ }
+    var client = state.client;
+    state.client = null;
+    if (client) {
+      try { client.end(true); } catch (e) { /* already gone */ }
     }
     setConnectedUI(false);
     el("connLine").textContent = "Not connected.";
@@ -610,7 +617,7 @@
     applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
   });
   el("connectBtn").addEventListener("click", function () {
-    if (state.connected) disconnect(); else connect();
+    if (state.connected || state.client) disconnect(); else connect();
   });
   el("clearBtn").addEventListener("click", clearAll);
   el("selA").addEventListener("change", drawCompare);
