@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Water Flow Monitor - YF-S201 / ESP32</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2338bdf8'/%3E%3C/svg%3E">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  :root {
+    --bg: #0b1220;
+    --panel: #111c2e;
+    --panel-2: #16243a;
+    --line: #24344d;
+    --text: #e6eefc;
+    --muted: #93a4bd;
+    --blue: #38bdf8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 15% -10%, #16243a 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    padding: 26px 28px 40px;
+  }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: .2px; }
+  h1 span { color: var(--muted); font-weight: 400; font-size: 14px; margin-left: 8px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 6px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+    border: 1px solid var(--line); background: var(--panel-2); color: var(--muted);
+  }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; }
+  .pill.flowing { color: #bbf7d0; border-color: #14532d; background: #0d2a1b; }
+  .pill.flowing .dot { background: var(--green); box-shadow: 0 0 10px var(--green); }
+  .pill.idle { color: #fecaca; border-color: #7f1d1d; background: #2a1013; }
+  .pill.idle .dot { background: var(--red); box-shadow: 0 0 10px var(--red); }
+  .pill.alert { color: #fde68a; border-color: #78350f; background: #2a1d09; }
+  .pill.alert .dot { background: var(--amber); box-shadow: 0 0 10px var(--amber); }
+  .spacer { flex: 1; }
+
+  button, select, input {
+    font: inherit; color: var(--text);
+    background: var(--panel-2); border: 1px solid var(--line);
+    border-radius: 9px; padding: 8px 12px;
+  }
+  button { cursor: pointer; font-weight: 600; }
+  button:hover { border-color: #3b5478; }
+  button.primary { background: #12384f; border-color: #1e5f80; color: #c9f0ff; }
+  button.ghost { background: transparent; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+
+  .controls {
+    display: grid; grid-template-columns: 1.4fr 1.6fr auto auto auto auto; gap: 10px;
+    align-items: center; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 12px 14px; margin-bottom: 18px;
+  }
+  .controls label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin-bottom: 5px; }
+  .controls input { width: 100%; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+  .check input { width: auto; accent-color: var(--blue); }
+
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
+  }
+  .card .label { font-size: 11px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); }
+  .card .value { font-size: 34px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+  .card .value small { font-size: 14px; color: var(--muted); font-weight: 500; margin-left: 6px; }
+  .card .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  .cols { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .card h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+  .card h2 span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 6px; }
+  .chart-wrap { position: relative; height: 240px; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); padding: 0 0 8px; border-bottom: 1px solid var(--line); }
+  td { padding: 9px 0; border-bottom: 1px solid rgba(36, 52, 77, .55); font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: none; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .tag.open { background: #2a1d09; color: #fcd34d; border: 1px solid #78350f; }
+  .tag.done { background: #0d2a1b; color: #86efac; border: 1px solid #14532d; }
+  .empty { color: var(--muted); font-size: 13px; padding: 14px 0; }
+
+  .compare-head { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .compare-head select { min-width: 190px; }
+  .compare-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+  .mini { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12px; color: var(--muted); }
+  .mini b { display: block; color: var(--text); font-size: 15px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .foot { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.6; }
+  code { background: var(--panel-2); padding: 1px 6px; border-radius: 5px; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Water Flow Monitor <span>YF-S201 &middot; ESP32 &middot; MQTT</span></h1>
+  <span class="pill" id="statusPill"><span class="dot"></span><span id="statusText">Offline</span></span>
+  <span class="pill" id="alertPill" style="display:none"><span class="dot"></span>Continuous flow alert</span>
+  <span class="spacer"></span>
+  <span class="pill" id="clockPill"><span class="dot" style="background:var(--blue)"></span><span id="clockText">--:--:--</span></span>
+</header>
+
+<section class="controls">
+  <div>
+    <label for="broker">Broker (WebSocket)</label>
+    <input id="broker" value="wss://broker.hivemq.com:8884/mqtt" spellcheck="false">
+  </div>
+  <div>
+    <label for="topic">Topic</label>
+    <input id="topic" value="kareem/flow/esp32-01/telemetry" spellcheck="false">
+  </div>
+  <button class="primary" id="connectBtn">Connect</button>
+  <button id="sampleBtn">Load sample data</button>
+  <button class="ghost" id="clearBtn">Clear</button>
+  <label class="check"><input type="checkbox" id="simToggle"> Simulate live data</label>
+</section>
+<p class="foot" id="connLine" style="margin:-6px 0 16px">Not connected. Press Connect, or load sample data to see the dashboard with data.</p>
+
+<section class="grid">
+  <div class="card">
+    <div class="label">Current flow</div>
+    <div class="value"><span id="flowValue">0.00</span><small>L/min</small></div>
+    <div class="sub" id="flowSub">waiting for data</div>
+  </div>
+  <div class="card">
+    <div class="label">Cumulative volume</div>
+    <div class="value"><span id="totalValue">0.000</span><small>L</small></div>
+    <div class="sub" id="totalSub">since the ESP32 booted</div>
+  </div>
+  <div class="card">
+    <div class="label">Status</div>
+    <div class="value" id="stateValue" style="font-size:26px">No data</div>
+    <div class="sub" id="stateSub">connect the broker or load sample data</div>
+  </div>
+  <div class="card">
+    <div class="label">Session</div>
+    <div class="value" id="sessionValue" style="font-size:22px">-</div>
+    <div class="sub" id="sessionSub">nothing recorded yet</div>
+  </div>
+</section>
+
+<section class="cols">
+  <div class="card">
+    <h2>Flow, last minute <span>rolling 60 s window</span></h2>
+    <div class="chart-wrap"><canvas id="liveChart"></canvas></div>
+  </div>
+  <div class="card">
+    <h2>Alerts <span>raised by the ESP32 after 60 s of unbroken flow</span></h2>
+    <table>
+      <thead>
+        <tr><th>Started</th><th>Duration</th><th>Peak</th><th>State</th></tr>
+      </thead>
+      <tbody id="alertRows">
+        <tr><td colspan="4" class="empty">No alerts yet.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Compare two sessions <span>both plotted from the moment each session started</span></h2>
+  <div class="compare-head">
+    <select id="selA"></select>
+    <select id="selB"></select>
+    <span class="foot" id="compareHint">Load sample data or record a session to compare.</span>
+  </div>
+  <div class="chart-wrap" style="height:230px"><canvas id="compareChart"></canvas></div>
+  <div class="compare-stats">
+    <div class="mini" id="statA">Session A<b>-</b></div>
+    <div class="mini" id="statB">Session B<b>-</b></div>
+  </div>
+</section>
+
+<p class="foot">
+  The ESP32 publishes to <code id="topicEcho">kareem/flow/esp32-01/telemetry</code> every 2 s.
+  Payload: <code>{"flow_lpm":2.41,"total_l":3.812,"pulses":1715,"alert":false,"rssi":-58,"uptime_s":92}</code>
+</p>
+
+<script>
+(function () {
+  "use strict";
+
+  var CFG = {
+    windowSec: 60,          // rolling chart window
+    flowingLpm: 0.1,        // above this we call it "water is running"
+    staleMs: 7000,          // no message for this long = no data
+    maxSessions: 12
+  };
+
+  var el = function (id) { return document.getElementById(id); };
+
+  var state = {
+    client: null,
+    connected: false,
+    sessions: [],
+    current: null,
+    alerts: [],
+    openAlert: null,
+    lastMsgAt: 0,
+    lastLpm: 0,
+    lastTotal: 0,
+    simTimer: null
+  };
+
+  // ---------------------------------------------------------------- helpers
+  function num(v) {
+    if (typeof v === "number" && isFinite(v)) return v;
+    if (typeof v === "string" && v.trim() !== "" && isFinite(Number(v))) return Number(v);
+    return null;
+  }
+
+  function hhmmss(ts) {
+    var d = new Date(ts);
+    var p = function (n) { return String(n).padStart(2, "0"); };
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  function duration(ms) {
+    var s = Math.max(0, Math.round(ms / 1000));
+    if (s < 60) return s + " s";
+    var m = Math.floor(s / 60);
+    return m + "m " + (s % 60) + "s";
+  }
+
+  // --------------------------------------------------------------- sessions
+  function newSession(label, startedAt) {
+    var s = {
+      id: "S" + (state.sessions.length + 1),
+      label: label || ("Session " + (state.sessions.length + 1)),
+      startedAt: startedAt || Date.now(),
+      samples: [],
+      totalStart: null,
+      totalEnd: null,
+      peak: 0,
+      alertCount: 0
+    };
+    state.sessions.push(s);
+    while (state.sessions.length > CFG.maxSessions) {
+      var dropped = state.sessions.shift();
+      state.alerts = state.alerts.filter(function (a) { return a.session !== dropped.label; });
+    }
+    state.current = s;
+    renderSessionCard();
+    return s;
+  }
+
+  function addSample(lpm, total, tMs) {
+    if (!state.current) newSession(state.connected ? "Live session" : "Session");
+    var s = state.current;
+    s.samples.push({ t: tMs, lpm: lpm });
+    if (total !== null && total !== undefined) {
+      if (s.totalStart === null) s.totalStart = total;
+      s.totalEnd = total;
+    }
+    if (lpm > s.peak) s.peak = lpm;
+    state.lastLpm = lpm;
+    if (total !== null && total !== undefined) state.lastTotal = total;
+    state.lastMsgAt = tMs;
+  }
+
+  // ---------------------------------------------------------------- alerts
+  function setAlert(active, lpm, tMs) {
+    if (active) {
+      if (!state.openAlert) {
+        state.openAlert = {
+          startedAt: tMs,
+          endedAt: null,
+          peak: lpm,
+          session: state.current ? state.current.label : "-"
+        };
+        state.alerts.unshift(state.openAlert);
+        if (state.current) state.current.alertCount++;
+      } else if (lpm > state.openAlert.peak) {
+        state.openAlert.peak = lpm;
+      }
+    } else if (state.openAlert) {
+      state.openAlert.endedAt = tMs;
+      state.openAlert = null;
+    }
+    renderAlerts();
+  }
+
+  function renderAlerts() {
+    var body = el("alertRows");
+    if (!state.alerts.length) {
+      body.innerHTML = '<tr><td colspan="4" class="empty">No alerts yet.</td></tr>';
+    } else {
+      body.innerHTML = state.alerts.map(function (a) {
+        var dur = a.endedAt ? duration(a.endedAt - a.startedAt) : duration(Date.now() - a.startedAt);
+        var tag = a.endedAt ? '<span class="tag done">ended</span>' : '<span class="tag open">ongoing</span>';
+        return "<tr><td>" + hhmmss(a.startedAt) + "</td><td>" + dur + "</td><td>" +
+          a.peak.toFixed(2) + " L/min</td><td>" + tag + "</td></tr>";
+      }).join("");
+    }
+    el("alertPill").style.display = state.openAlert ? "" : "none";
+  }
+
+  // ---------------------------------------------------------------- ingest
+  function ingest(obj, tMs) {
+    var lpm = num(obj.flow_lpm);
+    if (lpm === null) lpm = num(obj.lpm);
+    if (lpm === null) lpm = num(obj.flow);
+    if (lpm === null) return false;
+
+    var total = num(obj.total_l);
+    if (total === null) total = num(obj.total);
+
+    addSample(lpm, total, tMs);
+
+    var alert = (typeof obj.alert === "boolean") ? obj.alert : (lpm > 0.5);
+    setAlert(alert, lpm, tMs);
+
+    renderCards();
+    updateLiveChart();
+    return true;
+  }
+
+  // ----------------------------------------------------------------- cards
+  function renderCards() {
+    el("flowValue").textContent = state.lastLpm.toFixed(2);
+    el("totalValue").textContent = state.lastTotal.toFixed(3);
+
+    var stale = !state.lastMsgAt || (Date.now() - state.lastMsgAt > CFG.staleMs);
+    var flowing = state.lastLpm > CFG.flowingLpm;
+
+    var stateText, stateSub;
+    if (stale) {
+      stateText = "No data";
+      stateSub = "nothing received in the last " + Math.round(CFG.staleMs / 1000) + " s";
+    } else if (state.openAlert) {
+      stateText = "Alert";
+      stateSub = "water has been running without a break";
+    } else if (flowing) {
+      stateText = "Flowing";
+      stateSub = "water is moving through the sensor";
+    } else {
+      stateText = "No flow";
+      stateSub = "sensor is quiet";
+    }
+    el("stateValue").textContent = stateText;
+    el("stateSub").textContent = stateSub;
+    el("flowSub").textContent = stale ? "waiting for data" : (flowing ? "water is running" : "tap closed");
+
+    var pill = el("statusPill");
+    pill.className = "pill " + (stale ? "" : (state.openAlert ? "alert" : (flowing ? "flowing" : "idle")));
+    el("statusText").textContent = stale ? (state.connected ? "Connected, no data" : "Offline") : stateText;
+  }
+
+  function renderSessionCard() {
+    var s = state.current;
+    if (!s) return;
+    el("sessionValue").textContent = s.label;
+    var vol = (s.totalStart !== null && s.totalEnd !== null) ? (s.totalEnd - s.totalStart) : null;
+    el("sessionSub").textContent = s.samples.length + " samples" +
+      (vol !== null ? " · " + vol.toFixed(2) + " L" : "");
+  }
+
+  // ---------------------------------------------------------------- charts
+  var liveChart = null;
+  var compareChart = null;
+
+  var axisStyle = {
+    grid: { color: "rgba(148,163,184,0.12)" },
+    ticks: { color: "#93a4bd", font: { size: 11 } }
+  };
+
+  function initCharts() {
+    if (typeof Chart === "undefined") {
+      el("liveChart").parentNode.innerHTML = '<p class="empty">Chart.js did not load. Check the internet connection and reload.</p>';
+      return;
+    }
+    liveChart = new Chart(el("liveChart"), {
+      type: "line",
+      data: {
+        datasets: [{
+          label: "Flow (L/min)",
+          data: [],
+          borderColor: "#38bdf8",
+          backgroundColor: "rgba(56,189,248,0.16)",
+          borderWidth: 2,
+          fill: true,
+          pointRadius: 0,
+          tension: 0.3
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            type: "linear",
+            min: -CFG.windowSec,
+            max: 0,
+            grid: axisStyle.grid,
+            ticks: Object.assign({}, axisStyle.ticks, {
+              stepSize: 15,
+              callback: function (v) { return v === 0 ? "now" : v + "s"; }
+            })
+          },
+          y: Object.assign({ beginAtZero: true, suggestedMax: 4 }, axisStyle)
+        }
+      }
+    });
+
+    compareChart = new Chart(el("compareChart"), {
+      type: "line",
+      data: {
+        datasets: [
+          { label: "Session A", data: [], borderColor: "#38bdf8", backgroundColor: "rgba(56,189,248,0.12)", borderWidth: 2, pointRadius: 0, tension: 0.3 },
+          { label: "Session B", data: [], borderColor: "#f472b6", backgroundColor: "rgba(244,114,182,0.10)", borderWidth: 2, pointRadius: 0, tension: 0.3 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        interaction: { mode: "nearest", intersect: false },
+        plugins: {
+          legend: { labels: { color: "#cbd5e1", boxWidth: 12, boxHeight: 2, font: { size: 11 } } }
+        },
+        scales: {
+          x: Object.assign({
+            type: "linear",
+            beginAtZero: true,
+            title: { display: true, text: "seconds from session start", color: "#93a4bd", font: { size: 11 } }
+          }, axisStyle),
+          y: Object.assign({ beginAtZero: true, title: { display: true, text: "L/min", color: "#93a4bd", font: { size: 11 } } }, axisStyle)
+        },
+        layout: { padding: { left: 4 } }
+      }
+    });
+  }
+
+  function updateLiveChart() {
+    if (!liveChart || !state.current) return;
+    var now = Date.now();
+    var cutoff = now - CFG.windowSec * 1000;
+    var points = state.current.samples
+      .filter(function (s) { return s.t >= cutoff; })
+      .map(function (s) { return { x: (s.t - now) / 1000, y: s.lpm }; });
+    liveChart.data.datasets[0].data = points;
+    liveChart.update("none");
+    renderSessionCard();
+  }
+
+  function sessionOptions() {
+    return state.sessions.filter(function (s) { return s.samples.length > 1; });
+  }
+
+  function refreshSelects() {
+    var list = sessionOptions();
+    [el("selA"), el("selB")].forEach(function (sel, idx) {
+      var keep = sel.value;
+      sel.innerHTML = list.map(function (s) {
+        return '<option value="' + s.id + '">' + s.label + " · " + s.samples.length + " pts</option>";
+      }).join("");
+      if (keep && list.some(function (s) { return s.id === keep; })) sel.value = keep;
+      else if (list.length > idx) sel.value = list[list.length - 1 - idx].id;
+    });
+    el("compareHint").textContent = list.length < 2
+      ? "Record or load at least two sessions to compare them."
+      : "";
+  }
+
+  function findSession(id) {
+    for (var i = 0; i < state.sessions.length; i++) {
+      if (state.sessions[i].id === id) return state.sessions[i];
+    }
+    return null;
+  }
+
+  function drawCompare() {
+    if (!compareChart) return;
+    var a = findSession(el("selA").value);
+    var b = findSession(el("selB").value);
+    var toSeries = function (s) {
+      if (!s) return [];
+      return s.samples.map(function (p) { return { x: (p.t - s.startedAt) / 1000, y: p.lpm }; });
+    };
+    compareChart.data.datasets[0].data = toSeries(a);
+    compareChart.data.datasets[1].data = toSeries(b);
+    compareChart.data.datasets[0].label = a ? a.label : "Session A";
+    compareChart.data.datasets[1].label = b ? b.label : "Session B";
+    compareChart.update("none");
+
+    var stat = function (s, node, name) {
+      if (!s) { node.innerHTML = name + "<b>-</b>"; return; }
+      var vol = (s.totalStart !== null && s.totalEnd !== null) ? (s.totalEnd - s.totalStart) : null;
+      var secs = s.samples.length > 1 ? (s.samples[s.samples.length - 1].t - s.startedAt) / 1000 : 0;
+      node.innerHTML = name +
+        "<b>" + (vol !== null ? vol.toFixed(2) + " L" : "-") + "</b>" +
+        "peak " + s.peak.toFixed(2) + " L/min · " + Math.round(secs) + " s · " + s.alertCount + " alert(s)";
+    };
+    stat(a, el("statA"), "Session A · " + (a ? a.label : ""));
+    stat(b, el("statB"), "Session B · " + (b ? b.label : ""));
+  }
+
+  // ------------------------------------------------------------------ MQTT
+  function setConnectedUI(on) {
+    state.connected = on;
+    el("connectBtn").textContent = on ? "Disconnect" : "Connect";
+    el("connectBtn").className = on ? "ghost" : "primary";
+    if (!on) {
+      state.client = null;
+      state.current = null;
+    }
+    renderCards();
+  }
+
+  function connect() {
+    var url = el("broker").value.trim();
+    var topic = el("topic").value.trim();
+    if (typeof mqtt === "undefined") {
+      el("stateValue").textContent = "MQTT library missing";
+      el("connLine").textContent = "The mqtt.js bundle did not load. Check the internet connection and reload the page.";
+      return;
+    }
+    if (!url || !topic) return;
+
+    stopSim();
+    newSession("Live session");
+    state.lastMsgAt = 0;
+    el("topicEcho").textContent = topic;
+
+    var client;
+    try {
+      client = mqtt.connect(url, {
+        clientId: "flow-dash-" + Math.random().toString(16).slice(2, 10),
+        clean: true,
+        connectTimeout: 6000,
+        reconnectPeriod: 0,
+        keepalive: 30
+      });
+    } catch (err) {
+      el("connLine").textContent = "Could not open the connection: " + err.message;
+      return;
+    }
+
+    el("connLine").textContent = "Connecting to " + url + " ...";
+
+    state.client = client;
+    client.on("connect", function () {
+      setConnectedUI(true);
+      client.subscribe(topic, { qos: 0 });
+      el("connLine").textContent = "Connected to " + url + " and subscribed to " + topic + ".";
+      renderCards();
+    });
+    client.on("message", function (t, payload) {
+      var text = payload.toString();
+      var obj = null;
+      try { obj = JSON.parse(text); } catch (e) { obj = { flow: Number(text) }; }
+      if (obj) ingest(obj, Date.now());
+    });
+    client.on("error", function (err) {
+      el("connLine").textContent = "Broker error: " + (err && err.message ? err.message : "unknown");
+    });
+    client.on("close", function () {
+      setConnectedUI(false);
+      el("connLine").textContent = "Connection closed. Press Connect to try again.";
+      renderCards();
+    });
+  }
+
+  function disconnect() {
+    if (state.client) {
+      try { state.client.end(true); } catch (e) { /* already gone */ }
+    }
+    setConnectedUI(false);
+    el("connLine").textContent = "Not connected.";
+  }
+
+  // ------------------------------------------------------------------- demo
+  function buildSession(label, startedAt, durationSec, profile) {
+    newSession(label, startedAt);
+    var total = 0;
+    for (var i = 0; i <= durationSec; i++) {
+      var t = startedAt + i * 1000;
+      var p = profile(i);
+      total += p.lpm / 60;
+      ingest({ flow_lpm: p.lpm, total_l: total, alert: !!p.alert }, t);
+    }
+    state.current.totalStart = 0;
+    state.current.totalEnd = total;
+    return state.current;
+  }
+
+  function loadSampleData() {
+    disconnect();
+    stopSim();
+    state.sessions = [];
+    state.alerts = [];
+    state.openAlert = null;
+    state.current = null;
+    state.lastMsgAt = 0;
+
+    var now = Date.now();
+
+    // A short fill: steady flow, no alert
+    buildSession("Morning fill", now - 45 * 60 * 1000, 70, function (i) {
+      var lpm = 3.2 + Math.sin(i / 7) * 1.5 + (Math.random() - 0.5) * 0.25;
+      return { lpm: i < 4 ? 0 : Math.max(0, lpm) };
+    });
+
+    // The hose left running: one alert window in the middle
+    buildSession("Garden hose", now - 18 * 60 * 1000, 90, function (i) {
+      var lpm = i < 30 ? 6.4 + Math.sin(i / 5) * 1.3 : (i < 45 ? 0.02 : 4.1 + Math.random() * 0.5);
+      return { lpm: lpm, alert: i >= 22 && i <= 62 };
+    });
+
+    // The live one, covering the last minute
+    buildSession("Sample session", now - 60 * 1000, 60, function (i) {
+      var lpm = i < 5 ? 0 : 2.4 + Math.sin(i / 4) * 0.9 + Math.random() * 0.2;
+      return { lpm: lpm, alert: i >= 10 && i <= 40 };
+    });
+
+    refreshSelects();
+    renderCards();
+    updateLiveChart();
+    renderAlerts();
+    drawCompare();
+    el("connLine").textContent = "Showing sample data. Press Connect to switch to live readings from the ESP32.";
+  }
+
+  function startSim() {
+    if (state.simTimer) return;
+    if (!state.current) newSession("Simulated session");
+    var base = 2.6;
+    state.simTimer = setInterval(function () {
+      var lpm = Math.max(0, base + Math.sin(Date.now() / 9000) * 1.4 + (Math.random() - 0.5) * 0.3);
+      state.lastTotal += lpm / 60 * 2;
+      ingest({ flow_lpm: lpm, total_l: state.lastTotal, alert: lpm > 3.6 }, Date.now());
+    }, 2000);
+  }
+
+  function stopSim() {
+    if (state.simTimer) {
+      clearInterval(state.simTimer);
+      state.simTimer = null;
+    }
+    el("simToggle").checked = false;
+  }
+
+  function clearAll() {
+    disconnect();
+    stopSim();
+    state.sessions = [];
+    state.alerts = [];
+    state.openAlert = null;
+    state.current = null;
+    state.lastLpm = 0;
+    state.lastTotal = 0;
+    state.lastMsgAt = 0;
+    el("flowValue").textContent = "0.00";
+    el("totalValue").textContent = "0.000";
+    el("sessionValue").textContent = "-";
+    el("sessionSub").textContent = "nothing recorded yet";
+    el("stateValue").textContent = "No data";
+    el("stateSub").textContent = "connect the broker or load sample data";
+    el("connLine").textContent = "Not connected.";
+    if (liveChart) { liveChart.data.datasets[0].data = []; liveChart.update("none"); }
+    refreshSelects();
+    drawCompare();
+    renderAlerts();
+    renderCards();
+  }
+
+  // ------------------------------------------------------------------ wiring
+  el("connectBtn").addEventListener("click", function () {
+    if (state.connected) disconnect(); else connect();
+  });
+  el("sampleBtn").addEventListener("click", loadSampleData);
+  el("clearBtn").addEventListener("click", clearAll);
+  el("simToggle").addEventListener("change", function (e) {
+    if (e.target.checked) { if (state.connected) disconnect(); startSim(); }
+    else stopSim();
+  });
+  el("selA").addEventListener("change", drawCompare);
+  el("selB").addEventListener("change", drawCompare);
+  el("topic").addEventListener("input", function (e) {
+    el("topicEcho").textContent = e.target.value;
+  });
+
+  var lastSignature = "";
+
+  setInterval(function () {
+    el("clockText").textContent = hhmmss(Date.now());
+    renderCards();
+    updateLiveChart();
+    var sig = state.sessions.map(function (s) { return s.id + ":" + s.samples.length; }).join("|");
+    if (sig !== lastSignature) {
+      lastSignature = sig;
+      refreshSelects();
+      drawCompare();
+    }
+  }, 1000);
+
+  initCharts();
+  renderAlerts();
+  refreshSelects();
+  drawCompare();
+  renderCards();
+})();
+</script>
+</body>
+</html>

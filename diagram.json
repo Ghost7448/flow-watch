@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "author": "Kareem",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "wokwi-esp32-devkit-v1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-clock-generator",
+      "id": "gen",
+      "top": -190.6,
+      "left": -267.2,
+      "attrs": { "frequency": "20" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r1",
+      "top": -140,
+      "left": -140,
+      "attrs": { "value": "10000" }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r2",
+      "top": -60,
+      "left": -40,
+      "attrs": { "value": "20000" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "label-sensor",
+      "top": -238,
+      "left": -267,
+      "attrs": { "text": "YF-S201 signal (5V)\n20 Hz = 2.67 L/min" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "label-divider",
+      "top": -180,
+      "left": -140,
+      "attrs": { "text": "R1 10k" }
+    },
+    {
+      "type": "wokwi-text",
+      "id": "label-divider2",
+      "top": -100,
+      "left": -40,
+      "attrs": { "text": "R2 20k to GND" }
+    }
+  ],
+  "connections": [
+    [ "esp:TX0", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX0", "$serialMonitor:TX", "", [] ],
+    [ "gen:CLK", "r1:1", "green", [] ],
+    [ "r1:2", "esp:D13", "green", [] ],
+    [ "r1:2", "r2:1", "green", [] ],
+    [ "r2:2", "esp:GND.1", "black", [] ]
+  ],
+  "dependencies": {}
+}
