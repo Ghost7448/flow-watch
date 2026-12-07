@@ -68,7 +68,7 @@
     <h2>Alerts <span>raised by the ESP32 after 60 s of unbroken flow</span></h2>
     <table>
       <thead>
-        <tr><th>Started</th><th>Duration</th><th>Peak</th><th>State</th></tr>
+        <tr><th>Started</th><th>Alert duration</th><th>Peak</th><th>State</th></tr>
       </thead>
       <tbody id="alertRows">
         <tr><td colspan="4" class="empty">No alerts yet.</td></tr>
@@ -143,8 +143,56 @@
     lastMsgAt: 0,
     lastLpm: 0,
     lastTotal: 0,
-    simTimer: null
+    simTimer: null,
+    autoConnect: false
   };
+
+  // Save sessions, alerts and connection settings so refreshes do not erase history.
+  var STORAGE_KEY = "flow-watch-dashboard-v1";
+  function saveDashboardState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        sessions: state.sessions.slice(-CFG.maxSessions),
+        currentId: state.current ? state.current.id : null,
+        alerts: state.alerts.slice(0, 100),
+        openAlertStartedAt: state.openAlert ? state.openAlert.startedAt : null,
+        lastLpm: state.lastLpm,
+        lastTotal: state.lastTotal,
+        lastMsgAt: state.lastMsgAt,
+        autoConnect: state.autoConnect,
+        broker: el("broker").value,
+        topic: el("topic").value
+      }));
+    } catch (e) {
+      console.warn("Could not save dashboard history:", e);
+    }
+  }
+
+  function restoreDashboardState() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      var saved = JSON.parse(raw);
+      if (!saved || typeof saved !== "object") return;
+      state.sessions = Array.isArray(saved.sessions) ? saved.sessions.slice(-CFG.maxSessions) : [];
+      state.alerts = Array.isArray(saved.alerts) ? saved.alerts.slice(0, 100) : [];
+      state.current = state.sessions.find(function (item) { return item.id === saved.currentId; }) || state.sessions[state.sessions.length - 1] || null;
+      state.openAlert = saved.openAlertStartedAt == null ? null : (state.alerts.find(function (item) {
+        return item.startedAt === saved.openAlertStartedAt && !item.endedAt;
+      }) || null);
+      state.lastLpm = num(saved.lastLpm) || 0;
+      state.lastTotal = num(saved.lastTotal) || 0;
+      state.lastMsgAt = num(saved.lastMsgAt) || 0;
+      state.autoConnect = saved.autoConnect === true;
+      if (typeof saved.broker === "string") el("broker").value = saved.broker;
+      if (typeof saved.topic === "string") el("topic").value = saved.topic;
+      el("topicEcho").textContent = el("topic").value;
+    } catch (e) {
+      console.warn("Could not restore dashboard history:", e);
+    }
+  }
+
+  restoreDashboardState();
 
   // ---------------------------------------------------------------- helpers
   function num(v) {
@@ -251,11 +299,13 @@
 
     addSample(lpm, total, tMs);
 
-    var alert = (typeof obj.alert === "boolean") ? obj.alert : (lpm > 0.5);
+    // Do not infer alerts from flow rate; the ESP32 must explicitly raise the flag.
+    var alert = obj.alert === true;
     setAlert(alert, lpm, tMs);
 
     renderCards();
     updateLiveChart();
+    saveDashboardState();
     return true;
   }
 
@@ -446,11 +496,9 @@
     state.connected = on;
     el("connectBtn").textContent = on ? "Disconnect" : "Connect";
     el("connectBtn").className = on ? "ghost" : "primary";
-    if (!on) {
-      state.client = null;
-      state.current = null;
-    }
+    if (!on) state.client = null;
     renderCards();
+    saveDashboardState();
   }
 
   function connect() {
@@ -464,8 +512,10 @@
     if (!url || !topic) return;
 
     stopSim();
-    newSession("Live session");
+    state.autoConnect = true;
+    if (!state.current || state.current.label !== "Live session") newSession("Live session");
     state.lastMsgAt = 0;
+    saveDashboardState();
     el("topicEcho").textContent = topic;
 
     var client;
@@ -508,6 +558,8 @@
   }
 
   function disconnect() {
+    state.autoConnect = false;
+    saveDashboardState();
     if (state.client) {
       try { state.client.end(true); } catch (e) { /* already gone */ }
     }
@@ -571,10 +623,14 @@
     if (state.simTimer) return;
     if (!state.current) newSession("Simulated session");
     var base = 2.6;
+    var simulatedFlowStartedAt = Date.now();
     state.simTimer = setInterval(function () {
       var lpm = Math.max(0, base + Math.sin(Date.now() / 9000) * 1.4 + (Math.random() - 0.5) * 0.3);
+      var now = Date.now();
       state.lastTotal += lpm / 60 * 2;
-      ingest({ flow_lpm: lpm, total_l: state.lastTotal, alert: lpm > 3.6 }, Date.now());
+      var alertActive = lpm > CFG.flowingLpm && (now - simulatedFlowStartedAt) >= 60000;
+      if (lpm <= CFG.flowingLpm) simulatedFlowStartedAt = now;
+      ingest({ flow_lpm: lpm, total_l: state.lastTotal, alert: alertActive }, now);
     }, 2000);
   }
 
@@ -602,7 +658,8 @@
     el("sessionSub").textContent = "nothing recorded yet";
     el("stateValue").textContent = "No data";
     el("stateSub").textContent = "connect the broker or load sample data";
-    el("connLine").textContent = "Not connected.";
+    el("connLine").textContent = "Not connected. Dashboard history cleared.";
+    try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
     if (liveChart) { liveChart.data.datasets[0].data = []; liveChart.update("none"); }
     refreshSelects();
     drawCompare();
@@ -627,7 +684,9 @@
   el("selB").addEventListener("change", drawCompare);
   el("topic").addEventListener("input", function (e) {
     el("topicEcho").textContent = e.target.value;
+    saveDashboardState();
   });
+  el("broker").addEventListener("change", saveDashboardState);
 
   var lastSignature = "";
 
@@ -648,7 +707,13 @@
   renderAlerts();
   refreshSelects();
   drawCompare();
+  if (state.current) {
+    renderSessionCard();
+    updateLiveChart();
+  }
   renderCards();
+  saveDashboardState();
+  if (state.autoConnect) connect();
 })();
 </script>
 </body>
