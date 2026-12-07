@@ -202,7 +202,6 @@
       state.autoConnect = saved.autoConnect === true;
       if (typeof saved.broker === "string") el("broker").value = saved.broker;
       if (typeof saved.topic === "string") el("topic").value = saved.topic;
-      el("topicEcho").textContent = el("topic").value;
     } catch (e) {
       console.warn("Could not restore dashboard history:", e);
     }
@@ -532,7 +531,6 @@
     if (!state.current || state.current.label !== "Live session") newSession("Live session");
     state.lastMsgAt = 0;
     saveDashboardState();
-    el("topicEcho").textContent = topic;
 
     var client;
     try {
@@ -618,7 +616,6 @@
   el("selA").addEventListener("change", drawCompare);
   el("selB").addEventListener("change", drawCompare);
   el("topic").addEventListener("input", function (e) {
-    el("topicEcho").textContent = e.target.value;
     saveDashboardState();
   });
   el("broker").addEventListener("change", saveDashboardState);
