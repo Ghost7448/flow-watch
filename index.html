@@ -126,7 +126,8 @@
     windowSec: 60,          // rolling chart window
     flowingLpm: 0.1,        // above this we call it "water is running"
     staleMs: 7000,          // no message for this long = no data
-    maxSessions: 12
+    maxSessions: 12,
+    maxSamplesPerSession: 1800
   };
 
   var el = function (id) { return document.getElementById(id); };
@@ -217,7 +218,7 @@
   // --------------------------------------------------------------- sessions
   function newSession(label, startedAt) {
     var s = {
-      id: "S" + (state.sessions.length + 1),
+      id: "S" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       label: label || ("Session " + (state.sessions.length + 1)),
       startedAt: startedAt || Date.now(),
       samples: [],
@@ -240,6 +241,7 @@
     if (!state.current) newSession(state.connected ? "Live session" : "Session");
     var s = state.current;
     s.samples.push({ t: tMs, lpm: lpm });
+    if (s.samples.length > CFG.maxSamplesPerSession) s.samples.shift();
     if (total !== null && total !== undefined) {
       if (s.totalStart === null) s.totalStart = total;
       s.totalEnd = total;
@@ -601,14 +603,14 @@
 
     // The hose left running: one alert window in the middle
     buildSession("Garden hose", now - 18 * 60 * 1000, 90, function (i) {
-      var lpm = i < 30 ? 6.4 + Math.sin(i / 5) * 1.3 : (i < 45 ? 0.02 : 4.1 + Math.random() * 0.5);
-      return { lpm: lpm, alert: i >= 22 && i <= 62 };
+      var lpm = 6.4 + Math.sin(i / 5) * 1.3;
+      return { lpm: lpm, alert: i >= 60 };
     });
 
     // The live one, covering the last minute
-    buildSession("Sample session", now - 60 * 1000, 60, function (i) {
+    buildSession("Sample session", now - 90 * 1000, 90, function (i) {
       var lpm = i < 5 ? 0 : 2.4 + Math.sin(i / 4) * 0.9 + Math.random() * 0.2;
-      return { lpm: lpm, alert: i >= 10 && i <= 40 };
+      return { lpm: lpm, alert: i >= 65 };
     });
 
     refreshSelects();
@@ -617,6 +619,7 @@
     renderAlerts();
     drawCompare();
     el("connLine").textContent = "Showing sample data. Press Connect to switch to live readings from the ESP32.";
+    saveDashboardState();
   }
 
   function startSim() {
@@ -707,6 +710,9 @@
   renderAlerts();
   refreshSelects();
   drawCompare();
+  if (state.sessions.length && !state.autoConnect) {
+    el("connLine").textContent = "Restored saved dashboard history. Press Connect to resume live readings.";
+  }
   if (state.current) {
     renderSessionCard();
     updateLiveChart();
