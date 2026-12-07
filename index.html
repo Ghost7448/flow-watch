@@ -121,7 +121,6 @@
       });
     }
   }
-  applyTheme(savedTheme);
 
   var CFG = {
     windowSec: 60,          // rolling chart window
@@ -130,7 +129,8 @@
     maxSessions: 12
   };
 
-  var el = function (id) { return document.getElementById(id); };\n  applyTheme(savedTheme);
+  var el = function (id) { return document.getElementById(id); };
+  applyTheme(savedTheme);\n  applyTheme(savedTheme);
 
   var state = {
     client: null,
