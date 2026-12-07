@@ -30,11 +30,9 @@
     <input id="topic" value="kareem/flow/esp32-01/telemetry" spellcheck="false">
   </div>
   <button class="primary" id="connectBtn">Connect</button>
-  <button id="sampleBtn">Load sample data</button>
   <button class="ghost" id="clearBtn">Clear</button>
-  <label class="check"><input type="checkbox" id="simToggle"> Simulate live data</label>
 </section>
-<div class="connection-note" id="connLine" role="status" aria-live="polite"><span class="connection-indicator" aria-hidden="true"></span><span>Not connected. Press Connect, or load sample data to see the dashboard with data.</span></div>
+<div class="connection-note" id="connLine" role="status" aria-live="polite"><span class="connection-indicator" aria-hidden="true"></span><span>Not connected. Press Connect to receive live readings from the ESP32.</span></div>
 
 <section class="grid">
   <div class="card">
@@ -50,7 +48,7 @@
   <div class="card">
     <div class="label">Status</div>
     <div class="value" id="stateValue" style="font-size:26px">No data</div>
-    <div class="sub" id="stateSub">connect the broker or load sample data</div>
+    <div class="sub" id="stateSub">connect the broker to receive live readings</div>
   </div>
   <div class="card">
     <div class="label">Session</div>
@@ -82,7 +80,7 @@
   <div class="compare-head">
     <select id="selA"></select>
     <select id="selB"></select>
-    <span class="foot" id="compareHint">Load sample data or record a session to compare.</span>
+    <span class="foot" id="compareHint">Record two live sessions to compare them.</span>
   </div>
   <div class="chart-wrap" style="height:230px"><canvas id="compareChart"></canvas></div>
   <div class="compare-stats">
@@ -91,10 +89,6 @@
   </div>
 </section>
 
-<p class="foot" hidden aria-hidden="true">
-  The ESP32 publishes to <code id="topicEcho">kareem/flow/esp32-01/telemetry</code> every 2 s.
-  Payload: <code>{"flow_lpm":2.41,"total_l":3.812,"pulses":1715,"alert":false,"rssi":-58,"uptime_s":92}</code>
-</p>
 
 <script>
 (function () {
@@ -144,7 +138,6 @@
     lastMsgAt: 0,
     lastLpm: 0,
     lastTotal: 0,
-    simTimer: null,
     autoConnect: false
   };
 
@@ -181,9 +174,25 @@
       if (!raw) return;
       var saved = JSON.parse(raw);
       if (!saved || typeof saved !== "object") return;
-      state.sessions = Array.isArray(saved.sessions) ? saved.sessions.slice(-CFG.maxSessions) : [];
-      state.alerts = Array.isArray(saved.alerts) ? saved.alerts.slice(0, 100) : [];
+      var demoNames = ["Morning fill", "Garden hose", "Sample session", "Simulated session"];
+      state.sessions = (Array.isArray(saved.sessions) ? saved.sessions : []).filter(function (item) {
+        return item && demoNames.indexOf(item.label) === -1;
+      }).slice(-CFG.maxSessions);
+      state.alerts = (Array.isArray(saved.alerts) ? saved.alerts : []).filter(function (item) {
+        return item && demoNames.indexOf(item.session) === -1;
+      }).slice(0, 100);
       state.current = state.sessions.find(function (item) { return item.id === saved.currentId; }) || state.sessions[state.sessions.length - 1] || null;
+      if (!state.current) {
+        state.lastLpm = 0;
+        state.lastTotal = 0;
+        state.lastMsgAt = 0;
+        state.openAlert = null;
+      } else {
+        var lastSavedSample = state.current.samples && state.current.samples.length ? state.current.samples[state.current.samples.length - 1] : null;
+        state.lastLpm = lastSavedSample ? num(lastSavedSample.lpm) || 0 : 0;
+        state.lastTotal = num(state.current.totalEnd) || 0;
+        state.lastMsgAt = lastSavedSample ? num(lastSavedSample.t) || 0 : 0;
+      }
       state.openAlert = saved.openAlertStartedAt == null ? null : (state.alerts.find(function (item) {
         return item.startedAt === saved.openAlertStartedAt && !item.endedAt;
       }) || null);
@@ -462,7 +471,7 @@
       else if (list.length > idx) sel.value = list[list.length - 1 - idx].id;
     });
     el("compareHint").textContent = list.length < 2
-      ? "Record or load at least two sessions to compare them."
+      ? "Record two live sessions to compare them."
       : "";
   }
 
@@ -519,7 +528,6 @@
     }
     if (!url || !topic) return;
 
-    stopSim();
     state.autoConnect = true;
     if (!state.current || state.current.label !== "Live session") newSession("Live session");
     state.lastMsgAt = 0;
@@ -575,85 +583,8 @@
     el("connLine").textContent = "Not connected.";
   }
 
-  // ------------------------------------------------------------------- demo
-  function buildSession(label, startedAt, durationSec, profile) {
-    newSession(label, startedAt);
-    var total = 0;
-    for (var i = 0; i <= durationSec; i++) {
-      var t = startedAt + i * 1000;
-      var p = profile(i);
-      total += p.lpm / 60;
-      ingest({ flow_lpm: p.lpm, total_l: total, alert: !!p.alert }, t);
-    }
-    state.current.totalStart = 0;
-    state.current.totalEnd = total;
-    return state.current;
-  }
-
-  function loadSampleData() {
-    disconnect();
-    stopSim();
-    state.sessions = [];
-    state.alerts = [];
-    state.openAlert = null;
-    state.current = null;
-    state.lastMsgAt = 0;
-
-    var now = Date.now();
-
-    // A short fill: steady flow, no alert
-    buildSession("Morning fill", now - 45 * 60 * 1000, 70, function (i) {
-      var lpm = 3.2 + Math.sin(i / 7) * 1.5 + (Math.random() - 0.5) * 0.25;
-      return { lpm: i < 4 ? 0 : Math.max(0, lpm) };
-    });
-
-    // The hose left running: one alert window in the middle
-    buildSession("Garden hose", now - 18 * 60 * 1000, 90, function (i) {
-      var lpm = 6.4 + Math.sin(i / 5) * 1.3;
-      return { lpm: lpm, alert: i >= 60 };
-    });
-
-    // The live one, covering the last minute
-    buildSession("Sample session", now - 90 * 1000, 90, function (i) {
-      var lpm = i < 5 ? 0 : 2.4 + Math.sin(i / 4) * 0.9 + Math.random() * 0.2;
-      return { lpm: lpm, alert: i >= 65 };
-    });
-
-    refreshSelects();
-    renderCards();
-    updateLiveChart();
-    renderAlerts();
-    drawCompare();
-    el("connLine").textContent = "Showing sample data. Press Connect to switch to live readings from the ESP32.";
-    saveDashboardState();
-  }
-
-  function startSim() {
-    if (state.simTimer) return;
-    if (!state.current) newSession("Simulated session");
-    var base = 2.6;
-    var simulatedFlowStartedAt = Date.now();
-    state.simTimer = setInterval(function () {
-      var lpm = Math.max(0, base + Math.sin(Date.now() / 9000) * 1.4 + (Math.random() - 0.5) * 0.3);
-      var now = Date.now();
-      state.lastTotal += lpm / 60 * 2;
-      var alertActive = lpm > CFG.flowingLpm && (now - simulatedFlowStartedAt) >= 60000;
-      if (lpm <= CFG.flowingLpm) simulatedFlowStartedAt = now;
-      ingest({ flow_lpm: lpm, total_l: state.lastTotal, alert: alertActive }, now);
-    }, 2000);
-  }
-
-  function stopSim() {
-    if (state.simTimer) {
-      clearInterval(state.simTimer);
-      state.simTimer = null;
-    }
-    el("simToggle").checked = false;
-  }
-
   function clearAll() {
     disconnect();
-    stopSim();
     state.sessions = [];
     state.alerts = [];
     state.openAlert = null;
@@ -666,7 +597,7 @@
     el("sessionValue").textContent = "-";
     el("sessionSub").textContent = "nothing recorded yet";
     el("stateValue").textContent = "No data";
-    el("stateSub").textContent = "connect the broker or load sample data";
+    el("stateSub").textContent = "connect the broker to receive live readings";
     el("connLine").textContent = "Not connected. Dashboard history cleared.";
     try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
     if (liveChart) { liveChart.data.datasets[0].data = []; liveChart.update("none"); }
@@ -683,12 +614,7 @@
   el("connectBtn").addEventListener("click", function () {
     if (state.connected) disconnect(); else connect();
   });
-  el("sampleBtn").addEventListener("click", loadSampleData);
   el("clearBtn").addEventListener("click", clearAll);
-  el("simToggle").addEventListener("change", function (e) {
-    if (e.target.checked) { if (state.connected) disconnect(); startSim(); }
-    else stopSim();
-  });
   el("selA").addEventListener("change", drawCompare);
   el("selB").addEventListener("change", drawCompare);
   el("topic").addEventListener("input", function (e) {
